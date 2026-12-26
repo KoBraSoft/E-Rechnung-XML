@@ -19,9 +19,9 @@ unit zugferd_xml;
    - 27.12.2024  nur Entwurf, fehlerhaft
    - 2024-12-31  Erste Version, die mit mehreren Steuersätzen den Validator-Test bestanden hat.
    - 2025-01-04  Erweiterungen von Soner: 1.) Minimum_Profile  2.) Preise mit mehr als 2 Nachkommastellen.
-   - 2026-12-26  Basic_Profile und Minimum_Profile entfernt; nur noch EN 16931 (COMFORT).
+   - 2026-12-26  Alle Profile entfernt; nur noch EN 16931 (COMFORT).
                  Zahlungsinformationen (BG-16, BG-17, BT-20) ergänzt.
-                 NoProfile entfernt – TProfileType enthält nur noch EN16931_Profile.
+                 Striktes KISS "Keep it simple, stupid"
 }
 
 
@@ -30,14 +30,6 @@ interface
 
 uses DOM, XMLWrite;
 
-
-type
-  TProfileType = (EN16931_Profile);  // EN 16931 = vollständiger europäischer Kerndatensatz
-
-
-const ProfileIDs: Array[TProfileType] of String = (
-       'urn:cen.eu:en16931:2017'    // EN 16931 (COMFORT)
-       );
 
 
 type
@@ -140,7 +132,6 @@ type
     private
       FDoc:  TXMLDocument;
       FRoot: TDOMElement;  // <rsm:CrossIndustryInvoice>
-      FProfileType: TProfileType;
 
       // 3 top level elements, directly linked to root
       FNode1_rsm_ExchangedDocumentContext:    TDOMElement;
@@ -156,12 +147,12 @@ type
       constructor Create;
       destructor  Destroy; override;
 
-      property  ProfileType: TProfileType read FProfileType;
+      //property  ProfileType: TProfileType read FProfileType;
 
       function  appendNode(DestNode: TDOMElement; const Tag: DOMString): TDOMElement;
       function  makeNode  (DestNode: TDOMElement; const Tag: DOMString; const Content:String=''): TDOMElement;
 
-      procedure addNodes_Profile(Prof: TProfileType);
+      procedure addNodes_Profile();
       procedure addNodes_InvoiceHeader(const Header: TInvoiceHeader);
       procedure addNodes_TradeAgreement(const Seller, Customer: TBusinessPartner);
       procedure addNodes_DeliveryDate(const DeliveryDate: String);
@@ -170,7 +161,7 @@ type
       procedure addNodes_ApplicableHeaderTradeSettlement(const sum: TMonetarySummation; const h: TInvoiceHeader);
       procedure addNodes_LineItem(const Item: TLineItem; const InvoiceHeader: TInvoiceHeader);
 
-      procedure applyAllData_createNodes(Prof: TProfileType; wantCalculateSummation: Boolean);
+      procedure applyAllData_createNodes(wantCalculateSummation: Boolean);
 
       function  generateXmlText(): String;
       function  saveToFile(const FileName: String): Boolean;
@@ -349,13 +340,12 @@ end;
 
 
 
-procedure TZUGFeRD_XML.addNodes_Profile(Prof: TProfileType);
+procedure TZUGFeRD_XML.addNodes_Profile();
 var
    n: TDOMElement;
 begin
-  FProfileType := Prof;
   n := makeNode(FNode1_rsm_ExchangedDocumentContext, 'ram:GuidelineSpecifiedDocumentContextParameter');
-  makeNode(n, 'ram:ID', ProfileIDs[Prof]);
+  makeNode(n, 'ram:ID', 'urn:cen.eu:en16931:2017');   // EN 16931 (COMFORT)
 end;
 
 
@@ -615,11 +605,11 @@ end;
 
 
 
-procedure TZUGFeRD_XML.applyAllData_createNodes(Prof: TProfileType; wantCalculateSummation: Boolean);
+procedure TZUGFeRD_XML.applyAllData_createNodes( wantCalculateSummation: Boolean);
 var
    i: Integer;
 begin
-  addNodes_Profile(Prof);
+  addNodes_Profile();
 
   addNodes_InvoiceHeader( Data.InvoiceHeader );
 
@@ -858,7 +848,7 @@ begin
 
     setExampleData( {var}Invoice.Data );
 
-    Invoice.applyAllData_createNodes(EN16931_Profile, true);
+    Invoice.applyAllData_createNodes( true);
 
     Result := Invoice.saveToFile( ExtractFilePath(ParamStr(0))+'Invoice_ZUGFeRD_Example.xml' );
 
