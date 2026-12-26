@@ -4,29 +4,24 @@ unit zugferd_xml;
 
 
 {
-   Unit ZUGFeRD_xml, version from 2025-01-04, created by Jorg3000
+   Unit ZUGFeRD_xml, version from 2026-12-26
 
    Diese Pascal-Unit ist ein Hobby-Projekt und ist nicht nach dem ZUGFeRD-Standard zertifiziert.
-   Diese Unit und der Autor stehen in keiner Verbindung zu FeRD (Forum elektronische Rechnung Deutschland), siehe unten.
-
-   Diskussionsforum:  https://www.lazarusforum.de/viewtopic.php?f=29&t=16410
+   Diese Unit und der Autor stehen in keiner Verbindung zu FeRD (Forum elektronische Rechnung Deutschland).
 
    Die Nutzung dieser Pascal-Unit ist auch in proprietären, kommerziellen Programmen erlaubt.
-   Der Verwender/Programmierer muss selber dafür Sorge tragen, dass diese kostenlose Pascal-Unit seinen Anforderungen genügt.
-   Dieser Quellcode wird gemäß der LGPL ohne jede Gewähr bereitgestellt; jegliche Haftung für Schäden wird im gesetzlich zulässigen Umfang ausgeschlossen.
+   Dieser Quellcode wird gemäß der LGPL ohne jede Gewähr bereitgestellt.
 
    Diese Unit steht unter der LGPL (GNU Lesser General Public License) Version 3 oder höher.
    Anstelle einer Lizenztext-Datei siehe: https://www.gnu.org/licenses/lgpl-3.0.html
 
-   "ZUGFeRD ist ein branchenübergreifendes Datenformat für den elektronischen Rechnungsdatenaustausch,
-    das vom Forum elektronische Rechnung Deutschland (FeRD) – mit Unterstützung des Bundesministeriums für Wirtschaft und Energie – erarbeitet wurde."
-   https://www.ferd-net.de/standards/zugferd
-
    Änderungs-Historie:
    - 27.12.2024  nur Entwurf, fehlerhaft
    - 2024-12-31  Erste Version, die mit mehreren Steuersätzen den Validator-Test bestanden hat.
-   - 2025-01-04  Erweiterungen von Soner: 1.) Minimum_Profile (Buchungshilfe)  2.) Preise mit mehr als 2 Nachkommastellen im XML.
-   Möglicherweise ist im o.g. Diskussionsforum ein Update verfügbar (wichtig für evtl. Fehlerkorrekturen).
+   - 2025-01-04  Erweiterungen von Soner: 1.) Minimum_Profile  2.) Preise mit mehr als 2 Nachkommastellen.
+   - 2026-12-26  Basic_Profile und Minimum_Profile entfernt; nur noch EN 16931 (COMFORT).
+                 Zahlungsinformationen (BG-16, BG-17, BT-20) ergänzt.
+                 NoProfile entfernt – TProfileType enthält nur noch EN16931_Profile.
 }
 
 
@@ -37,24 +32,15 @@ uses DOM, XMLWrite;
 
 
 type
-    TProfileType = (NoProfile, Basic_Profile, Minimum_Profile, EN16931_COMFORT);  // e.g. Basic_Profile = full invoice
+  TProfileType = (EN16931_Profile);  // EN 16931 = vollständiger europäischer Kerndatensatz
 
 
 const ProfileIDs: Array[TProfileType] of String = (
-       '',                                                             // not set
-       'urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic',  // Basic_Profile   (full invoice)
-       'urn:factur-x.eu:1p0:minimum',                                  // Minimum_Profile (nur Buchungshilfe)
-       'urn:cen.eu:en16931:2017'                                       // Full EN 16931 compliance: all mandatory and common optional fields
+       'urn:cen.eu:en16931:2017'    // EN 16931 (COMFORT)
        );
 
 
 type
-  TBankAccount = record     // Strukturierte Bankverbindung für Zahlungen (BT-84)
-    IBAN:          String;  // Pflichtangabe bei SEPA-Überweisung (BT-84)
-    BIC:           String;  // Ggf. erforderlich/empfohlen (BT-86)
-    AccountName:   String;  // Kontoinhaber, falls abweichend von Seller Name (BT-85)
-  end;
-
 
   TBusinessPartner = record  // for seller or customer, für Verkäufer oder Kunde
     Name:     String;
@@ -65,7 +51,6 @@ type
     Country:  String;  // e.g. 'DE'
 
     VATID, TaxID: String;  // in seller record only!  either-or, entweder USt-ID oder Steuernummer
-    BankAccount:  TBankAccount;
   end;
 
 
@@ -88,10 +73,20 @@ type
     Notes: Array of String;    // notes on the invoice, Anmerkungen zur Rechnung
 
     CurrencyID:   String;  // e.g. 'EUR'  // Währungskennzeichen
-    DeliveryDate: String;  // Lieferdatum  // format "YYYYMMDD" e.g. '20241231'  // Pflichtangabe nach deutschem UStG §14
+    DeliveryDate: String;  // Lieferdatum  // format "YYYYMMDD" e.g. '20241231'
     DueDate:      String;  // Fälligkeitsdatum
 
-    PaymentTypeCode: String; // standardmäßig '58' für SEPA-Überweisung
+    // Zahlungsinformationen (BG-16, BG-17, BT-20)
+    PaymentMeansCode: String;   // BT-81: '30'=Überweisung, '58'=SEPA-Überweisung, '59'=SEPA-Lastschrift
+    PaymentMeansText: String;   // BT-82: Textliche Beschreibung, z.B. 'Überweisung'
+    PayeeIBAN: String;          // BT-84: IBAN des Zahlungsempfängers
+    PayeeBIC:  String;          // BT-86: BIC des Zahlungsempfängers
+    PaymentTerms: String;       // BT-20: Zahlungsbedingungen als Freitext (inkl. Skonto-Hinweis)
+
+    // Strukturierte Skonto-Angaben (optional, nur EXTENDED)
+    SkontoDays:     Integer;    // Skonto-Tage
+    SkontoPercent:  Double;     // Skonto-Prozent
+    SkontoBaseDate: String;     // Basisdatum für Skonto-Berechnung (YYYYMMDD)
 
     TaxTypes: Array of TTaxType;
     function  makeTaxType(const TaxRate: Double; const TypeCode, Category: String; const addLineTotalNet:Double=0): Integer;
@@ -111,20 +106,17 @@ type
     LineTotalNet:   Double;  // Summe der Zeile netto
 
     TaxIndex: Integer;  // array index +1 !   see InvoiceHeader.makeTaxType()
-    BillingSpecifiedPeriodStart: String;  // Lieferzeitraum Beginn // format "YYYYMMDD" e.g. '20241231'  // Hinzugefügt KoBraSoft
-    BillingSpecifiedPeriodEnd: String;  // Lieferzeitraum Ende // format "YYYYMMDD" e.g. '20241231'  // Hinzugefügt KoBraSoft
-    InvoiceLineNote: String; // BT-127 (Invoice line note / Freitext zur Rechnungsposition)  // Hinzugefügt KoBraSoft
   end;
   PLineItem = ^TLineItem;
   TItemArray = Array of TLineItem;
 
 
 
-  TMonetarySummation = record  // settlement amounts, Abrechnungsbeträge, Summen   <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+  TMonetarySummation = record  // settlement amounts, Abrechnungsbeträge, Summen
     LineTotalAmount:      Double;  // Gesamtbetrag aller Positionen netto
     ChargeTotalAmount:    Double;  // Summe der Zuschläge
     AllowanceTotalAmount: Double;  // Summe der Nachlässe
-    TaxBasisTotalAmount:  Double;  // Steuerbasis          <ram:TaxBasisTotalAmount>
+    TaxBasisTotalAmount:  Double;  // Steuerbasis
     TaxTotalAmount:       Double;  // Steuerbetrag
     GrandTotalAmount:     Double;  // Gesamtsumme
     DuePayableAmount:     Double;  // Fälliger Betrag
@@ -133,13 +125,13 @@ type
 
 
   TAllData = record
-    Seller:   TBusinessPartner;    // Verkäufer, Lieferant         <ram:SellerTradeParty>
-    Customer: TBusinessPartner;    // Kunde, Käufer                <ram:BuyerTradeParty>
-    InvoiceHeader: TInvoiceHeader; // Rechnungskopf                <rsm:ExchangedDocument>
-    LineItems: TItemArray;         // Array mit Rechnungs-Posten   <ram:IncludedSupplyChainTradeLineItem>
-    Summation: TMonetarySummation; // Summen, Abrechnungsbeträge   <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+    Seller:   TBusinessPartner;    // Verkäufer, Lieferant
+    Customer: TBusinessPartner;    // Kunde, Käufer
+    InvoiceHeader: TInvoiceHeader; // Rechnungskopf
+    LineItems: TItemArray;         // Array mit Rechnungs-Posten
+    Summation: TMonetarySummation; // Summen, Abrechnungsbeträge
 
-    function createLineItem(): PLineItem;  // append new line item, neuen Rechnungsposten anhängen
+    function createLineItem(): PLineItem;  // append new line item
   end;
 
 
@@ -148,35 +140,37 @@ type
     private
       FDoc:  TXMLDocument;
       FRoot: TDOMElement;  // <rsm:CrossIndustryInvoice>
-      FProfileType: TProfileType;  // see applyAllData_createNodes() or therein addNodes_Profile()
+      FProfileType: TProfileType;
 
       // 3 top level elements, directly linked to root
-      FNode1_rsm_ExchangedDocumentContext:    TDOMElement;  // <rsm:ExchangedDocumentContext>
-      FNode1_rsm_ExchangedDocument:           TDOMElement;  // <rsm:ExchangedDocument>
-      FNode1_rsm_SupplyChainTradeTransaction: TDOMElement;  // <rsm:SupplyChainTradeTransaction>
+      FNode1_rsm_ExchangedDocumentContext:    TDOMElement;
+      FNode1_rsm_ExchangedDocument:           TDOMElement;
+      FNode1_rsm_SupplyChainTradeTransaction: TDOMElement;
 
-      procedure _append_ApplicableTradeTax(DestNode: TDOMElement; TaxType: PTaxType);              // <ram:ApplicableTradeTax>                               in  <ram:ApplicableHeaderTradeSettlement>
-      procedure _set_SpecifiedTradeSettlementHeaderMonetarySummation(DestNode: TDOMElement; const sum: TMonetarySummation; const CurrencyID: String);  // <ram:SpecifiedTradeSettlementHeaderMonetarySummation>  in  <ram:ApplicableHeaderTradeSettlement>
+      procedure _append_ApplicableTradeTax(DestNode: TDOMElement; TaxType: PTaxType);
+      procedure _set_SpecifiedTradeSettlementHeaderMonetarySummation(DestNode: TDOMElement; const sum: TMonetarySummation; const CurrencyID: String);
 
     public
-      Data: TAllData;  // see .applyAllData_createNodes()
+      Data: TAllData;
 
       constructor Create;
       destructor  Destroy; override;
 
-      property  ProfileType: TProfileType read FProfileType;  // see applyAllData_createNodes() or therein addNodes_Profile()
+      property  ProfileType: TProfileType read FProfileType;
 
-      function  appendNode(DestNode: TDOMElement; const Tag: DOMString): TDOMElement;                           // Abbreviation for: DestNode.AppendChild(FDoc.CreateElement(Tag));
-      function  makeNode  (DestNode: TDOMElement; const Tag: DOMString; const Content:String=''): TDOMElement;  // Abbreviation for: DestNode.AppendChild(FDoc.CreateElement(Tag)).TextContent := UnicodeString(Content);
+      function  appendNode(DestNode: TDOMElement; const Tag: DOMString): TDOMElement;
+      function  makeNode  (DestNode: TDOMElement; const Tag: DOMString; const Content:String=''): TDOMElement;
 
-      procedure addNodes_Profile(Prof: TProfileType);                  // <rsm:ExchangedDocumentContext>
-      procedure addNodes_InvoiceHeader(const Header: TInvoiceHeader);  // <rsm:ExchangedDocument>
-      procedure addNodes_TradeAgreement(const Seller, Customer: TBusinessPartner);  // <ram:ApplicableHeaderTradeAgreement>
+      procedure addNodes_Profile(Prof: TProfileType);
+      procedure addNodes_InvoiceHeader(const Header: TInvoiceHeader);
+      procedure addNodes_TradeAgreement(const Seller, Customer: TBusinessPartner);
       procedure addNodes_DeliveryDate(const DeliveryDate: String);
+      procedure addNodes_PaymentMeans(const h: TInvoiceHeader);
+      procedure addNodes_PaymentTerms(const h: TInvoiceHeader);
       procedure addNodes_ApplicableHeaderTradeSettlement(const sum: TMonetarySummation; const h: TInvoiceHeader);
       procedure addNodes_LineItem(const Item: TLineItem; const InvoiceHeader: TInvoiceHeader);
 
-      procedure applyAllData_createNodes(Prof: TProfileType; wantCalculateSummation: Boolean);  // uses .Data
+      procedure applyAllData_createNodes(Prof: TProfileType; wantCalculateSummation: Boolean);
 
       function  generateXmlText(): String;
       function  saveToFile(const FileName: String): Boolean;
@@ -184,8 +178,7 @@ type
 
 
 
-function ZUGFeRD_Example_saveFile(): Boolean;  // see setExampleData()   // saves file: Invoice_ZUGFeRD_Example.xml
-
+function ZUGFeRD_WM_saveFile(Dateiname:String): Boolean;
 
 
 implementation
@@ -194,20 +187,18 @@ implementation
 uses Classes, SysUtils;
 
 
-var FormatSettingsUSA: TFormatSettings;  // see initialization
+var FormatSettingsUSA: TFormatSettings;
 
 
-
-function formatDecimal(const Value: Double): String;  // instead of FloatToStr()
+function formatDecimal(const Value: Double): String;
 begin
-  Result := FormatFloat('0.00', Value, FormatSettingsUSA);  // exactly 2 decimal places, 2 Nachkommastellen
+  Result := FormatFloat('0.00', Value, FormatSettingsUSA);
 end;
 
 
 function formatDecimal_extPrecision(const Value: Double): String;
 begin
-  // added by Soner, as of version 2025-01-04
-  Result := FormatFloat('0.00##', Value, FormatSettingsUSA);  // 2 decimal places or up to 4 decimal places if needed
+  Result := FormatFloat('0.00##', Value, FormatSettingsUSA);
 end;
 
 
@@ -215,7 +206,7 @@ procedure addLineTotal(const it: TLineItem; const InvoiceHeader: TInvoiceHeader;
 var
    TaxType: PTaxType;
 begin
-  sum.LineTotalAmount := sum.LineTotalAmount + it.LineTotalNet;  // all lines total, Gesamtbetrag aller Positionen, netto
+  sum.LineTotalAmount := sum.LineTotalAmount + it.LineTotalNet;
 
   TaxType := nil;
   if it.TaxIndex>0 then TaxType := @InvoiceHeader.TaxTypes[it.TaxIndex-1];
@@ -223,28 +214,16 @@ begin
   if (TaxType<>nil) and (TaxType^.TaxRate<>0) then
     sum.TaxTotalAmount := sum.TaxTotalAmount + (it.LineTotalNet * TaxType^.TaxRate / 100);
 
-  sum.TaxBasisTotalAmount := sum.LineTotalAmount - sum.AllowanceTotalAmount + sum.ChargeTotalAmount;  // TaxBasisTotalAmount ist die Summe aller Nettobeträge, unabhängig davon, ob sie steuerpflichtig oder steuerfrei sind.
+  sum.TaxBasisTotalAmount := sum.LineTotalAmount - sum.AllowanceTotalAmount + sum.ChargeTotalAmount;
   sum.GrandTotalAmount := sum.TaxBasisTotalAmount + sum.TaxTotalAmount;
   sum.DuePayableAmount := sum.GrandTotalAmount;
 end;
 
 
 
-function getNode(ParentNode: TDOMElement; const Tag: DOMString): TDOMElement;
-begin
-  try
-    Result := ParentNode.FindNode(Tag) as TDOMElement;
-  except
-    Result := nil;
-  end;
-end;
-
-
-
 { TAllData }
 
-
-function TAllData.createLineItem(): PLineItem;  // append new line item, neuen Rechnungsposten anhängen
+function TAllData.createLineItem(): PLineItem;
 var
    i: Integer;
 begin
@@ -258,16 +237,10 @@ end;
 
 { TInvoiceHeader }
 
-
-{
-  TaxRate := 19.0;       // Steuersatz in Prozent
-  TaxTypeCode := 'VAT';  // 'VAT' (value added tax), MwSt./Mehrwertsteuer/Umsatzsteuer
-  TaxCategory := 'S';    // 'S' = Standard tax rate    <ram:CategoryCode>
-}
-function TInvoiceHeader.makeTaxType(const TaxRate: Double; const TypeCode, Category: String; const addLineTotalNet:Double=0): Integer;  // returns array index +1
+function TInvoiceHeader.makeTaxType(const TaxRate: Double; const TypeCode, Category: String; const addLineTotalNet:Double=0): Integer;
 var
    i: Integer;
-   p, t: PTaxType; // Pointer!
+   p, t: PTaxType;
 begin
   Result := 0;
   t := nil;
@@ -298,7 +271,7 @@ begin
 end;
 
 
-procedure TInvoiceHeader.clearTaxAmounts();  // or to remove all tax types: InvoiceHeader.TaxTypes := nil;
+procedure TInvoiceHeader.clearTaxAmounts();
 var i: Integer;
     t: PTaxType;
 begin
@@ -314,7 +287,6 @@ end;
 
 { TZUGFeRD_XML }
 
-
 constructor TZUGFeRD_XML.Create;
 begin
   FDoc  := TXMLDocument.Create;
@@ -328,10 +300,10 @@ begin
   FRoot.SetAttribute('xmlns:udt', 'urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100');
   FRoot.SetAttribute('xmlns:xs', 'http://www.w3.org/2001/XMLSchema');
 
-  // in correct order: 3 top level elements, directly linked to root
-  FNode1_rsm_ExchangedDocumentContext    := makeNode(FRoot, 'rsm:ExchangedDocumentContext');    // <rsm:ExchangedDocumentContext>
-  FNode1_rsm_ExchangedDocument           := makeNode(FRoot, 'rsm:ExchangedDocument');           // <rsm:ExchangedDocument>
-  FNode1_rsm_SupplyChainTradeTransaction := makeNode(FRoot, 'rsm:SupplyChainTradeTransaction'); // <rsm:SupplyChainTradeTransaction>
+  // 3 top level elements
+  FNode1_rsm_ExchangedDocumentContext    := makeNode(FRoot, 'rsm:ExchangedDocumentContext');
+  FNode1_rsm_ExchangedDocument           := makeNode(FRoot, 'rsm:ExchangedDocument');
+  FNode1_rsm_SupplyChainTradeTransaction := makeNode(FRoot, 'rsm:SupplyChainTradeTransaction');
 end;
 
 
@@ -344,20 +316,20 @@ end;
 
 
 
-function TZUGFeRD_XML.appendNode(DestNode: TDOMElement; const Tag: DOMString): TDOMElement;  // Abbreviation for: Dest.AppendChild(FDoc.CreateElement(Tag));
+function TZUGFeRD_XML.appendNode(DestNode: TDOMElement; const Tag: DOMString): TDOMElement;
 begin
   Result := nil;
   try
     Result := FDoc.CreateElement(Tag);
     DestNode.AppendChild(Result);
   except
-    FreeAndNIL(Result);  // .Destroy does FParentNode.DetachChild(Self)
+    FreeAndNIL(Result);
   end;
 end;
 
 
 
-function TZUGFeRD_XML.makeNode(DestNode: TDOMElement; const Tag: DOMString; const Content:String=''): TDOMElement;  // Abbreviation for: Dest.AppendChild(FDoc.CreateElement(Tag)).TextContent := Content;
+function TZUGFeRD_XML.makeNode(DestNode: TDOMElement; const Tag: DOMString; const Content:String=''): TDOMElement;
 begin
   try
     Result := DestNode.FindNode(Tag) as TDOMElement;
@@ -371,17 +343,16 @@ begin
     if Content<>'' then Result.TextContent := UnicodeString(Content);
     DestNode.AppendChild(Result);
   except
-    FreeAndNIL(Result);  // .Destroy does FParentNode.DetachChild(Self)   // ShowMessage(IntToStr(PtrInt(DestNode))+'  '+IntToStr(PtrInt(FDoc))+'  '+Tag+'  '+Content);
+    FreeAndNIL(Result);
   end;
 end;
 
 
 
-procedure TZUGFeRD_XML.addNodes_Profile(Prof: TProfileType);   // <rsm:ExchangedDocumentContext>
+procedure TZUGFeRD_XML.addNodes_Profile(Prof: TProfileType);
 var
    n: TDOMElement;
 begin
-  // if Prof=NoProfile then Exit;    reinnehmen oder nicht?
   FProfileType := Prof;
   n := makeNode(FNode1_rsm_ExchangedDocumentContext, 'ram:GuidelineSpecifiedDocumentContextParameter');
   makeNode(n, 'ram:ID', ProfileIDs[Prof]);
@@ -394,57 +365,49 @@ var
    NoteText: String;
    HeaderNode, NoteNode, DateTimeNode: TDOMElement;
 begin
-  HeaderNode := FNode1_rsm_ExchangedDocument;  // <rsm:ExchangedDocument>
+  HeaderNode := FNode1_rsm_ExchangedDocument;
 
-  // invoice number and type code, Rechnungsnummer
   makeNode(HeaderNode, 'ram:ID', Header.InvoiceNumber);
-  makeNode(HeaderNode, 'ram:TypeCode', Header.DocumentTypeCode);  // "380" = invoice, Rechnung
+  makeNode(HeaderNode, 'ram:TypeCode', Header.DocumentTypeCode);
 
-  // date of issue, format "YYYYMMDD", Ausstellungsdatum
   DateTimeNode := makeNode(HeaderNode, 'ram:IssueDateTime');
   makeNode(DateTimeNode, 'udt:DateTimeString', Header.IssueDate).SetAttribute('format','102');
 
-  // add notes, Anmerkungen hinzufügen
-  if FProfileType=Basic_Profile then
-    for NoteText in Header.Notes do
-     begin
-      NoteNode := appendNode(HeaderNode, 'ram:IncludedNote');  // append(!) node, not replace
-      makeNode(NoteNode, 'ram:Content', NoteText);
-     end;
+  for NoteText in Header.Notes do
+   begin
+    NoteNode := appendNode(HeaderNode, 'ram:IncludedNote');
+    makeNode(NoteNode, 'ram:Content', NoteText);
+   end;
 end;
 
 
 
-procedure TZUGFeRD_XML.addNodes_LineItem(const Item: TLineItem; const InvoiceHeader: TInvoiceHeader);  // Rechnungsposten
+procedure TZUGFeRD_XML.addNodes_LineItem(const Item: TLineItem; const InvoiceHeader: TInvoiceHeader);
 var
    Tax: PTaxType;
-   n, LineNode, SettlementNode, PeriodNode, IncludedNoteNode: TDOMElement;
+   n, LineNode, SettlementNode: TDOMElement;
 begin
-  if FProfileType=Minimum_Profile then Exit;  // line items not allowed in Minimum profile
+  LineNode := appendNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:IncludedSupplyChainTradeLineItem');
 
-  LineNode := appendNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:IncludedSupplyChainTradeLineItem');  // append(!) node, not replace
-
-  // line id, Positions-ID
+  // line id
   n := makeNode(LineNode, 'ram:AssociatedDocumentLineDocument');
   makeNode(n, 'ram:LineID', Item.LineID);
-  n := makeNode(LineNode, 'ram:IncludedNote');           // Hinzugefügt KoBraSoft
-  makeNode(n, 'ram:Content', Item.InvoiceLineNote);      // Hinzugefügt KoBraSoft
 
   // product id and name
   n := makeNode(LineNode, 'ram:SpecifiedTradeProduct');
-  if Item.GlobalID<>'' then makeNode(n, 'ram:GlobalID', Item.GlobalID) .SetAttribute('schemeID','0160');  // '0160' = GTIN (Global Trade Item Number)
+  if Item.GlobalID<>'' then makeNode(n, 'ram:GlobalID', Item.GlobalID).SetAttribute('schemeID','0160');
   makeNode(n, 'ram:Name', Item.ProductName);
 
   // price
   n := makeNode(LineNode, 'ram:SpecifiedLineTradeAgreement');
   n := makeNode(n, 'ram:NetPriceProductTradePrice');
-  makeNode(n, 'ram:ChargeAmount', formatDecimal_extPrecision(Item.NetSinglePrice));  // _extPrecision added by Soner, as of version 2025-01-04
+  makeNode(n, 'ram:ChargeAmount', formatDecimal_extPrecision(Item.NetSinglePrice));
 
   // quantity
   n := makeNode(LineNode, 'ram:SpecifiedLineTradeDelivery');
   makeNode(n, 'ram:BilledQuantity', formatDecimal(Item.Quantity)).SetAttribute('unitCode',UnicodeString(Item.UnitCode));
 
-  // 2 children follow
+  // settlement
   SettlementNode := makeNode(LineNode, 'ram:SpecifiedLineTradeSettlement');
 
   // tax
@@ -453,21 +416,12 @@ begin
   if Tax<>nil then
     begin
      n := makeNode(SettlementNode, 'ram:ApplicableTradeTax');
-     makeNode(n, 'ram:TypeCode', Tax^.TaxTypeCode);  // 'VAT'
-     makeNode(n, 'ram:CategoryCode', Tax^.TaxCategory);  // e.g. 'S'
-     makeNode(n, 'ram:RateApplicablePercent', formatDecimal(Tax^.TaxRate) );  // Steuersatz in Prozent
-    end;
-  //  	Rechnungspositionszeitraum
-   if (Item.BillingSpecifiedPeriodStart<>'') and (Item.BillingSpecifiedPeriodEnd<>'') then  // no empty nodes allowed
-    begin
-     PeriodNode := makeNode(SettlementNode, 'ram:BillingSpecifiedPeriod');
-     n := makeNode(PeriodNode, 'ram:StartDateTime');
-     makeNode(n, 'udt:DateTimeString', Item.BillingSpecifiedPeriodStart).SetAttribute('format', '102');
-     n := makeNode(PeriodNode, 'ram:EndDateTime');
-     makeNode(n, 'udt:DateTimeString', Item.BillingSpecifiedPeriodEnd).SetAttribute('format', '102');
+     makeNode(n, 'ram:TypeCode', Tax^.TaxTypeCode);
+     makeNode(n, 'ram:CategoryCode', Tax^.TaxCategory);
+     makeNode(n, 'ram:RateApplicablePercent', formatDecimal(Tax^.TaxRate));
     end;
 
-  // line total, Zeilensumme
+  // line total
   n := makeNode(SettlementNode, 'ram:SpecifiedTradeSettlementLineMonetarySummation');
   makeNode(n, 'ram:LineTotalAmount', formatDecimal(Item.LineTotalNet));
 end;
@@ -480,56 +434,50 @@ var
 begin
   AgreementNode := makeNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:ApplicableHeaderTradeAgreement');
 
-  // seller/supplier, Verkäufer/Lieferant
+  // seller
   SellerNode := makeNode(AgreementNode, 'ram:SellerTradeParty');
   makeNode(SellerNode, 'ram:Name', Seller.Name);
 
   AddressNode := makeNode(SellerNode, 'ram:PostalTradeAddress');
-  if FProfileType<>Minimum_Profile then
-    begin
-     makeNode(AddressNode, 'ram:PostcodeCode', Seller.Postcode);
-     if Seller.LineOne<>'' then makeNode(AddressNode, 'ram:LineOne', Seller.LineOne);
-     if Seller.LineTwo<>'' then makeNode(AddressNode, 'ram:LineTwo', Seller.LineTwo);
-     makeNode(AddressNode, 'ram:CityName', Seller.City);
-    end;
+  makeNode(AddressNode, 'ram:PostcodeCode', Seller.Postcode);
+  if Seller.LineOne<>'' then makeNode(AddressNode, 'ram:LineOne', Seller.LineOne);
+  if Seller.LineTwo<>'' then makeNode(AddressNode, 'ram:LineTwo', Seller.LineTwo);
+  makeNode(AddressNode, 'ram:CityName', Seller.City);
   makeNode(AddressNode, 'ram:CountryID', Seller.Country);
 
-  if Seller.VATID<>'' then  // VAT ID  (BT-31)
+  if Seller.VATID<>'' then
    begin
-    n := appendNode(SellerNode, 'ram:SpecifiedTaxRegistration');       // append(!) node, not replace
+    n := appendNode(SellerNode, 'ram:SpecifiedTaxRegistration');
     makeNode(n, 'ram:ID', Seller.VATID).SetAttribute('schemeID','VA');
    end;
 
-  if Seller.TaxID<>'' then  // tax ID, Steuernummer  (BT-32)
+  if Seller.TaxID<>'' then
    begin
-    n := appendNode(SellerNode, 'ram:SpecifiedTaxRegistration');       // append(!) node, not replace
+    n := appendNode(SellerNode, 'ram:SpecifiedTaxRegistration');
     makeNode(n, 'ram:ID', Seller.TaxID).SetAttribute('schemeID','FC');
    end;
 
-  // buyer/customer, Käufer/Kunde
+  // buyer
   BuyerNode := makeNode(AgreementNode, 'ram:BuyerTradeParty');
   makeNode(BuyerNode, 'ram:Name', Customer.Name);
 
-  if FProfileType<>Minimum_Profile then   // all Minimum switches added by Soner, as of version 2025-01-04
-    begin
-     AddressNode := makeNode(BuyerNode, 'ram:PostalTradeAddress');
-     makeNode(AddressNode, 'ram:PostcodeCode', Customer.Postcode);
-     if Customer.LineOne<>'' then makeNode(AddressNode, 'ram:LineOne', Customer.LineOne);
-     if Customer.LineTwo<>'' then makeNode(AddressNode, 'ram:LineTwo', Customer.LineTwo);
-     makeNode(AddressNode, 'ram:CityName', Customer.City);
-     makeNode(AddressNode, 'ram:CountryID', Customer.Country);
-    end;
+  AddressNode := makeNode(BuyerNode, 'ram:PostalTradeAddress');
+  makeNode(AddressNode, 'ram:PostcodeCode', Customer.Postcode);
+  if Customer.LineOne<>'' then makeNode(AddressNode, 'ram:LineOne', Customer.LineOne);
+  if Customer.LineTwo<>'' then makeNode(AddressNode, 'ram:LineTwo', Customer.LineTwo);
+  makeNode(AddressNode, 'ram:CityName', Customer.City);
+  makeNode(AddressNode, 'ram:CountryID', Customer.Country);
 end;
 
 
 
-procedure TZUGFeRD_XML.addNodes_DeliveryDate(const DeliveryDate: String);  // e.g. '20241231', from Data.InvoiceHeader.DeliveryDate
+procedure TZUGFeRD_XML.addNodes_DeliveryDate(const DeliveryDate: String);
 var
    n: TDOMElement;
 begin
-  n := makeNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:ApplicableHeaderTradeDelivery'); // must!
+  n := makeNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:ApplicableHeaderTradeDelivery');
 
-  if (DeliveryDate<>'') and (FProfileType<>Minimum_Profile) then  // no empty nodes allowed
+  if DeliveryDate<>'' then
     begin
      n := makeNode(n, 'ram:ActualDeliverySupplyChainEvent');
      n := makeNode(n, 'ram:OccurrenceDateTime');
@@ -539,17 +487,88 @@ end;
 
 
 
-procedure TZUGFeRD_XML._append_ApplicableTradeTax(DestNode: TDOMElement; TaxType: PTaxType);  // Element "Umsatzsteueraufschlüsselung"
+procedure TZUGFeRD_XML.addNodes_PaymentMeans(const h: TInvoiceHeader);
+var
+   MeansNode, AccountNode, BankNode: TDOMElement;
+begin
+  if (h.PaymentMeansCode = '') and (h.PayeeIBAN = '') then Exit;
+
+  MeansNode := makeNode(FNode1_rsm_SupplyChainTradeTransaction,
+                        'ram:SpecifiedTradeSettlementPaymentMeans');
+
+  // BT-81: Zahlungsart-Code (Pflicht, sobald Zahlungsinformationen vorhanden)
+  if h.PaymentMeansCode <> '' then
+    makeNode(MeansNode, 'ram:TypeCode', h.PaymentMeansCode);
+
+  // BT-82: Zahlungsart als Text (optional)
+  if h.PaymentMeansText <> '' then
+    makeNode(MeansNode, 'ram:Information', h.PaymentMeansText);
+
+  // BG-17: Zahlungskonto des Empfängers
+  if h.PayeeIBAN <> '' then
+  begin
+    AccountNode := makeNode(MeansNode, 'ram:PayeePartyCreditorFinancialAccount');
+    makeNode(AccountNode, 'ram:IBANID', h.PayeeIBAN);
+  end;
+
+  // BT-86: Bank des Empfängers
+  if h.PayeeBIC <> '' then
+  begin
+    BankNode := makeNode(MeansNode, 'ram:PayeeSpecifiedCreditorFinancialInstitution');
+    makeNode(BankNode, 'ram:BICID', h.PayeeBIC);
+  end;
+end;
+
+
+
+procedure TZUGFeRD_XML.addNodes_PaymentTerms(const h: TInvoiceHeader);
+var
+   n, TermsNode, DiscountNode: TDOMElement;
+begin
+  if (h.PaymentTerms = '') and (h.DueDate = '') then Exit;
+
+  TermsNode := makeNode(FNode1_rsm_SupplyChainTradeTransaction,
+                        'ram:SpecifiedTradePaymentTerms');
+
+  // BT-20: Zahlungsbedingungen als Freitext
+  if h.PaymentTerms <> '' then
+    makeNode(TermsNode, 'ram:Description', h.PaymentTerms);
+
+  // BT-9: Fälligkeitsdatum
+  if h.DueDate <> '' then
+  begin
+    n := makeNode(TermsNode, 'ram:DueDateDateTime');
+    makeNode(n, 'udt:DateTimeString', h.DueDate).SetAttribute('format', '102');
+  end;
+
+  // Strukturiertes Skonto (nur EXTENDED)
+  if (h.SkontoDays > 0) and (h.SkontoPercent > 0) then
+  begin
+    DiscountNode := makeNode(TermsNode, 'ram:ApplicableTradePaymentDiscountTerms');
+    if h.SkontoBaseDate <> '' then
+    begin
+      n := makeNode(DiscountNode, 'ram:BasisDateTime');
+      makeNode(n, 'udt:DateTimeString', h.SkontoBaseDate).SetAttribute('format', '102');
+    end;
+    makeNode(DiscountNode, 'ram:BasisPeriodMeasure', IntToStr(h.SkontoDays))
+      .SetAttribute('unitCode', 'DAY');
+    makeNode(DiscountNode, 'ram:CalculationPercent', formatDecimal(h.SkontoPercent));
+  end;
+end;
+
+
+
+procedure TZUGFeRD_XML._append_ApplicableTradeTax(DestNode: TDOMElement; TaxType: PTaxType);
 var
    TaxNode: TDOMElement;
 begin
-  if (TaxType=nil) or (FProfileType=Minimum_Profile) then Exit;
-  TaxNode := appendNode(DestNode, 'ram:ApplicableTradeTax');  // <ram:ApplicableTradeTax>  in  <ram:ApplicableHeaderTradeSettlement>
-  makeNode(TaxNode, 'ram:CalculatedAmount', formatDecimal(TaxType^.CalculatedAmount)); // Betrag der Steuer
-  makeNode(TaxNode, 'ram:TypeCode', TaxType^.TaxTypeCode); // 'VAT' Steuerart MwSt.
-  makeNode(TaxNode, 'ram:BasisAmount', formatDecimal(TaxType^.BasisAmount)); // Basisbetrag
-  makeNode(TaxNode, 'ram:CategoryCode', TaxType^.TaxCategory); // e.g. 'S' Standard-Steuersatz
-  makeNode(TaxNode, 'ram:RateApplicablePercent', formatDecimal(TaxType^.TaxRate)); // Steuersatz in Prozent
+  if TaxType=nil then Exit;
+  TaxNode := appendNode(DestNode, 'ram:ApplicableTradeTax');
+  makeNode(TaxNode, 'ram:CalculatedAmount', formatDecimal(TaxType^.CalculatedAmount));
+  makeNode(TaxNode, 'ram:TypeCode', TaxType^.TaxTypeCode);
+  makeNode(TaxNode, 'ram:BasisAmount', formatDecimal(TaxType^.BasisAmount));
+  makeNode(TaxNode, 'ram:CategoryCode', TaxType^.TaxCategory);
+  makeNode(TaxNode, 'ram:RateApplicablePercent', formatDecimal(TaxType^.TaxRate));
 end;
 
 
@@ -558,89 +577,51 @@ procedure TZUGFeRD_XML._set_SpecifiedTradeSettlementHeaderMonetarySummation(Dest
 var
    n: TDOMElement;
 begin
-  n := makeNode(DestNode, 'ram:SpecifiedTradeSettlementHeaderMonetarySummation');  // <ram:SpecifiedTradeSettlementHeaderMonetarySummation>  in  <ram:ApplicableHeaderTradeSettlement>
+  n := makeNode(DestNode, 'ram:SpecifiedTradeSettlementHeaderMonetarySummation');
 
-  if FProfileType<>Minimum_Profile then
-    begin
-     makeNode(n, 'ram:LineTotalAmount',   formatDecimal(sum.LineTotalAmount));   // Gesamtbetrag der Positionen   netto?
-     makeNode(n, 'ram:ChargeTotalAmount', formatDecimal(sum.ChargeTotalAmount)); // Summe der Zuschläge
-     makeNode(n, 'ram:AllowanceTotalAmount', formatDecimal(sum.AllowanceTotalAmount)); // Summe der Nachlässe
-    end;
+  makeNode(n, 'ram:LineTotalAmount',   formatDecimal(sum.LineTotalAmount));
+  makeNode(n, 'ram:ChargeTotalAmount', formatDecimal(sum.ChargeTotalAmount));
+  makeNode(n, 'ram:AllowanceTotalAmount', formatDecimal(sum.AllowanceTotalAmount));
 
-  makeNode(n, 'ram:TaxBasisTotalAmount',  formatDecimal(sum.TaxBasisTotalAmount));  // Steuerbasis  <ram:TaxBasisTotalAmount>
-  makeNode(n, 'ram:TaxTotalAmount',   formatDecimal(sum.TaxTotalAmount)) .SetAttribute('currencyID', UnicodeString(CurrencyID));   // Steuerbetrag   // Währungskennzeichen
-  makeNode(n, 'ram:GrandTotalAmount', formatDecimal(sum.GrandTotalAmount));  // Gesamtsumme
-  makeNode(n, 'ram:DuePayableAmount', formatDecimal(sum.DuePayableAmount));  // Fälliger Betrag
+  makeNode(n, 'ram:TaxBasisTotalAmount',  formatDecimal(sum.TaxBasisTotalAmount));
+  makeNode(n, 'ram:TaxTotalAmount',   formatDecimal(sum.TaxTotalAmount)) .SetAttribute('currencyID', UnicodeString(CurrencyID));
+  makeNode(n, 'ram:GrandTotalAmount', formatDecimal(sum.GrandTotalAmount));
+  makeNode(n, 'ram:DuePayableAmount', formatDecimal(sum.DuePayableAmount));
 end;
+
+
 
 procedure TZUGFeRD_XML.addNodes_ApplicableHeaderTradeSettlement(const sum: TMonetarySummation; const h: TInvoiceHeader);
 var
    i: Integer;
-   n, NodeSettlement, NodePaymentMeans, NodeAccount, NodeInstitution: TDOMElement;
-   PaymentCode: String;
+   SettlementNode: TDOMElement;
 begin
-  // 1. Hauptknoten für die Abrechnungsinformationen erstellen
-  NodeSettlement := appendNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:ApplicableHeaderTradeSettlement');
+  SettlementNode := makeNode(FNode1_rsm_SupplyChainTradeTransaction, 'ram:ApplicableHeaderTradeSettlement');
+  makeNode(SettlementNode, 'ram:InvoiceCurrencyCode', h.CurrencyID);
 
-  // Pflichtelement: Rechnungswährung MUSS das erste Kindelement sein! (BT-5)
-  makeNode(NodeSettlement, 'ram:InvoiceCurrencyCode', h.CurrencyID);
+  // Zahlungsart (muss nach InvoiceCurrencyCode, vor ApplicableTradeTax stehen)
+  addNodes_PaymentMeans(h);
 
-  // 2. Bankverbindung / Zahlungsmittel (nur wenn eine IBAN angegeben wurde)
-  if Data.Seller.BankAccount.IBAN <> '' then
-  begin
-    NodePaymentMeans := appendNode(NodeSettlement, 'ram:SpecifiedTradeSettlementPaymentMeans');
+  // Steuerarten
+  for i:=0 to Length(h.TaxTypes)-1 do
+    _append_ApplicableTradeTax(SettlementNode, @h.TaxTypes[i]);
 
-    // Zahlungsmittelcode ermitteln (Standard: 58 = SEPA-Überweisung)
-    if h.PaymentTypeCode <> '' then
-      PaymentCode := h.PaymentTypeCode
-    else
-      PaymentCode := '58';
+  // Zahlungsbedingungen (enthält DueDate, Description und ggf. Skonto)
+  addNodes_PaymentTerms(h);
 
-    makeNode(NodePaymentMeans, 'ram:TypeCode', PaymentCode);
-
-    // Kontoinformations-Knoten (PayeePartyCreditorFinancialAccount)
-    NodeAccount := appendNode(NodePaymentMeans, 'ram:PayeePartyCreditorFinancialAccount');
-    makeNode(NodeAccount, 'ram:IBANID', Data.Seller.BankAccount.IBAN);
-
-    // Kontoinhaber: Falls nicht separat angegeben, den Firmennamen des Verkäufers nutzen
-    if Data.Seller.BankAccount.AccountName <> '' then
-      makeNode(NodeAccount, 'ram:AccountName', Data.Seller.BankAccount.AccountName)
-    else
-      makeNode(NodeAccount, 'ram:AccountName', Data.Seller.Name);
-
-    // Kreditinstitut-Knoten (PayeeSpecifiedCreditorFinancialInstitution) - falls BIC vorhanden
-    if Data.Seller.BankAccount.BIC <> '' then
-    begin
-      NodeInstitution := appendNode(NodePaymentMeans, 'ram:PayeeSpecifiedCreditorFinancialInstitution');
-      makeNode(NodeInstitution, 'ram:BICID', Data.Seller.BankAccount.BIC);
-    end;
-  end;
-
-  // 3. Umsatzsteueraufschlüsselung (Taxes / VAT Breakdown)
-  if FProfileType <> Minimum_Profile then
-    for i := 0 to Length(h.TaxTypes) - 1 do
-      _append_ApplicableTradeTax(NodeSettlement, @h.TaxTypes[i]);
-
-  // 4. Fälligkeitsdatum / Zahlungsbedingungen (SpecifiedTradePaymentTerms)
-  if (h.DueDate <> '') and (FProfileType <> Minimum_Profile) then
-  begin
-    n := appendNode(NodeSettlement, 'ram:SpecifiedTradePaymentTerms');
-    n := appendNode(n, 'ram:DueDateDateTime');
-    makeNode(n, 'udt:DateTimeString', h.DueDate).SetAttribute('format', '102');
-  end;
-
-  // 5. Rechnungs-Gesamtsummen (Monetary Summation) - immer ganz am Ende der Struktur
-  _set_SpecifiedTradeSettlementHeaderMonetarySummation(NodeSettlement, sum, h.CurrencyID);
+  // Summen
+  _set_SpecifiedTradeSettlementHeaderMonetarySummation(SettlementNode, sum, h.CurrencyID);
 end;
 
 
-procedure TZUGFeRD_XML.applyAllData_createNodes(Prof: TProfileType; wantCalculateSummation: Boolean);  // of .Data
+
+procedure TZUGFeRD_XML.applyAllData_createNodes(Prof: TProfileType; wantCalculateSummation: Boolean);
 var
    i: Integer;
 begin
-  addNodes_Profile(Prof);  // root: <rsm:ExchangedDocumentContext>
+  addNodes_Profile(Prof);
 
-  addNodes_InvoiceHeader( Data.InvoiceHeader );  // root: <rsm:ExchangedDocument>
+  addNodes_InvoiceHeader( Data.InvoiceHeader );
 
   if wantCalculateSummation then Data.Summation := Default(TMonetarySummation);
   for i:=0 to Length(Data.LineItems)-1 do
@@ -651,7 +632,7 @@ begin
 
   addNodes_TradeAgreement( Data.Seller, Data.Customer );
 
-  addNodes_DeliveryDate( Data.InvoiceHeader.DeliveryDate );  // e.g. '20241231'
+  addNodes_DeliveryDate( Data.InvoiceHeader.DeliveryDate );
 
   addNodes_ApplicableHeaderTradeSettlement( Data.Summation, Data.InvoiceHeader);
 end;
@@ -714,8 +695,6 @@ end;
   <ram:CategoryCode>  (BT-118)
 
   5305 Duty/tax/fee category, coded
-  https://unece.org/fileadmin/DAM/trade/edifact/code/5305cl.htm
-
   A      Mixed tax rate
   B      Transferred (VAT)
   E      Exempt from tax
@@ -727,13 +706,12 @@ end;
 }
 
 
-
-procedure setExampleData(var Data: TAllData);   //  BASIC-Beispiel aus ... \ZUGFeRD 2.3.2 ferd-net.de ZF232_DE\Beispiele\2. BASIC\BASIC_Einfach
+procedure setExampleData(var Data: TAllData);
 var
    Item: PLineItem;
 begin
-  Data.Summation := Default(TMonetarySummation);  // set all numbers to zero
-  Data.InvoiceHeader.TaxTypes := nil;  // remove old tax types  // or see InvoiceHeader.clearTaxAmounts();
+  Data.Summation := Default(TMonetarySummation);
+  Data.InvoiceHeader.TaxTypes := nil;
 
   with Data.Seller do
     begin
@@ -743,7 +721,7 @@ begin
      Postcode:='80333';
      Country:='DE';
 
-     VATID := 'DE123456789';   // nach deutschem Recht genügt entweder VATID oder TaxID
+     VATID := 'DE123456789';
      TaxID := '201/113/40209';
     end;
 
@@ -761,15 +739,26 @@ begin
 
   with Data.InvoiceHeader do
    begin
-    CurrencyID := 'EUR';  // Währungskennzeichen
+    CurrencyID := 'EUR';
 
-    InvoiceNumber  := '471102';  // Rechnungsnummer
-    DocumentTypeCode  := '380';  // type code for invoice, Rechnung
-    IssueDate    := '20241115';  // Ausstellungsdatum // format YYYYMMDD
-    DeliveryDate := '20241114';  // Lieferdatum, Pflichtangabe nach deutschem UStG §14
-    DueDate      := '20241215';  // Fälligkeitsdatum
+    InvoiceNumber  := '471102';
+    DocumentTypeCode  := '380';
+    IssueDate    := '20241115';
+    DeliveryDate := '20241114';
+    DueDate      := '20241215';
 
-    Notes := [  // 3 notes, multi-line example as in German language ZUGFeRD documentation
+    // Zahlungsinformationen
+    PaymentMeansCode := '58';           // SEPA-Überweisung
+    PaymentMeansText := 'SEPA-Überweisung';
+    PayeeIBAN := 'DE89370400440532013000';
+    PayeeBIC  := 'COBADEFFXXX';
+    PaymentTerms := 'Zahlbar innerhalb 30 Tagen netto bis 15.12.2024, ' +
+                    '3% Skonto innerhalb 10 Tagen bis 25.11.2024.';
+    SkontoDays    := 10;
+    SkontoPercent := 3.0;
+    SkontoBaseDate := '20241115';
+
+    Notes := [
     'Rechnung gemäß Bestellung vom 01.11.2024.',
 
     'Lieferant GmbH' +sLineBreak+
@@ -789,86 +778,76 @@ begin
    end;
 
 
-  // line items, Rechnungs-Posten
-  // first line item
+  // line items
   Item := Data.createLineItem();
   with Item^ do
     begin
-     LineID := IntToStr(Length(Data.LineItems));  // Positionsnummer
-     GlobalID    := '4012345001235';  // GTIN if available, falls vorhanden
-     ProductName := 'Trennblätter A4' +sLineBreak+ 'GTIN: 4012345001235' +sLineBreak+ 'Art.-Nr.: TB100A4';
-     Quantity    := 20.0;   // Menge
-     UnitCode    := 'C62';  // unit: pieces, Einheit: Stück
-     NetSinglePrice := 9.90;  // Netto-Einzelpreis
-     LineTotalNet := Quantity * NetSinglePrice;  // Zeilensumme netto, z.B. 20 * 9.90 = 198.00
-     TaxIndex := Data.InvoiceHeader.makeTaxType(19.0, 'VAT', 'S', LineTotalNet);  // 'S' = Standard tax rate    <ram:CategoryCode>  (BT-118)
-     {
-      TaxRate := 19.0;       // Steuersatz in Prozent
-      TaxTypeCode := 'VAT';  // 'VAT' (value added tax), MwSt./Mehrwertsteuer/Umsatzsteuer
-      TaxCategory := 'S';    // 'S' = Standard tax rate    <ram:CategoryCode>
-     }
+     LineID := IntToStr(Length(Data.LineItems));
+     GlobalID    := '4012345001235';
+     ProductName := 'Trennblätter A4' +sLineBreak+ 'GTIN: 4012345001235' +sLineBreak+ 'Art.-Nr.: TB1100A4';
+     Quantity    := 20.0;
+     UnitCode    := 'C62';
+     NetSinglePrice := 9.90;
+     LineTotalNet := Quantity * NetSinglePrice;
+     TaxIndex := Data.InvoiceHeader.makeTaxType(19.0, 'VAT', 'S', LineTotalNet);
     end;
 
 
-  // next line item
   Item := Data.createLineItem();
   with Item^ do
     begin
-     LineID := IntToStr(Length(Data.LineItems));  // Positionsnummer
+     LineID := IntToStr(Length(Data.LineItems));
      ProductName := 'Sport-Almanach 1950 - 2000';
-     Quantity    := 1;      // Menge
-     UnitCode    := 'C62';  // unit: pieces, Einheit: Stück
-     NetSinglePrice := 50;  // Netto-Einzelpreis
-     LineTotalNet := Quantity * NetSinglePrice;  // Zeilensumme netto
-     TaxIndex := Data.InvoiceHeader.makeTaxType(7.0, 'VAT', 'S', LineTotalNet);  // es gibt keinen Code für ermäßigten Steuersatz    <ram:CategoryCode>  (BT-118)
+     Quantity    := 1;
+     UnitCode    := 'C62';
+     NetSinglePrice := 50;
+     LineTotalNet := Quantity * NetSinglePrice;
+     TaxIndex := Data.InvoiceHeader.makeTaxType(7.0, 'VAT', 'S', LineTotalNet);
     end;
 
 
-  // next line item
   Item := Data.createLineItem();
   with Item^ do
     begin
-     LineID := IntToStr(Length(Data.LineItems));  // Positionsnummer
+     LineID := IntToStr(Length(Data.LineItems));
      ProductName := 'Famoses Zartgemüse aus der Dose';
-     Quantity    := 1;      // Menge
-     UnitCode    := 'E48';  // E48 Packaging Unit, Verpackungseinheit
-     NetSinglePrice := 1.60;  // Netto-Einzelpreis
-     LineTotalNet := Quantity * NetSinglePrice;  // Zeilensumme netto
-     TaxIndex := Data.InvoiceHeader.makeTaxType(7.0, 'VAT', 'S', LineTotalNet);  // es gibt keinen Code für ermäßigten Steuersatz    <ram:CategoryCode>  (BT-118)
+     Quantity    := 1;
+     UnitCode    := 'E48';
+     NetSinglePrice := 1.60;
+     LineTotalNet := Quantity * NetSinglePrice;
+     TaxIndex := Data.InvoiceHeader.makeTaxType(7.0, 'VAT', 'S', LineTotalNet);
     end;
 
 
-  // next line item
   Item := Data.createLineItem();
   with Item^ do
     begin
-     LineID := IntToStr(Length(Data.LineItems));  // Positionsnummer
+     LineID := IntToStr(Length(Data.LineItems));
      ProductName := 'Wohnungskaltmiete';
-     Quantity    := 1;      // Menge
-     UnitCode    := 'MON';  // Unit: months, Monat
-     NetSinglePrice := 500.00;  // Netto-Einzelpreis
-     LineTotalNet := Quantity * NetSinglePrice;  // Zeilensumme netto
-     TaxIndex := Data.InvoiceHeader.makeTaxType(0, 'VAT', 'Z', LineTotalNet);  // 'Z' = Zero rated goods  // bei 'E' (Exempt from tax) muss Begründung angegeben werden, [BR-E-10] „VAT BREAKDOWN“ (BG-23)    <ram:CategoryCode>  (BT-118)
+     Quantity    := 1;
+     UnitCode    := 'MON';
+     NetSinglePrice := 500.00;
+     LineTotalNet := Quantity * NetSinglePrice;
+     TaxIndex := Data.InvoiceHeader.makeTaxType(0, 'VAT', 'Z', LineTotalNet);
     end;
 
 
-  // next line item
   Item := Data.createLineItem();
   with Item^ do
     begin
-     LineID := IntToStr(Length(Data.LineItems));  // Positionsnummer
+     LineID := IntToStr(Length(Data.LineItems));
      ProductName := 'Blumenarrangement';
-     Quantity    := 2;      // Menge
-     UnitCode    := 'C62';  // unit: pieces, Einheit: Stück
-     NetSinglePrice := 50.00;  // Netto-Einzelpreis
-     LineTotalNet := Quantity * NetSinglePrice;  // Zeilensumme netto
-     TaxIndex := Data.InvoiceHeader.makeTaxType(19.0, 'VAT', 'S', LineTotalNet);  // 'S' = Standard tax rate    <ram:CategoryCode>  (BT-118)
+     Quantity    := 2;
+     UnitCode    := 'C62';
+     NetSinglePrice := 50.00;
+     LineTotalNet := Quantity * NetSinglePrice;
+     TaxIndex := Data.InvoiceHeader.makeTaxType(19.0, 'VAT', 'S', LineTotalNet);
     end;
 end;
 
 
 
-function ZUGFeRD_Example_saveFile(): Boolean;
+function ZUGFeRD_WM_saveFile(Dateiname:String): Boolean;
 var
    Invoice: TZUGFeRD_XML;
 begin
@@ -879,7 +858,7 @@ begin
 
     setExampleData( {var}Invoice.Data );
 
-    Invoice.applyAllData_createNodes(Basic_Profile, true);  // of Invoice.Data  // Basic_Profile | Minimum_Profile  // true = do summation
+    Invoice.applyAllData_createNodes(EN16931_Profile, true);
 
     Result := Invoice.saveToFile( ExtractFilePath(ParamStr(0))+'Invoice_ZUGFeRD_Example.xml' );
 
@@ -895,7 +874,3 @@ initialization
   FormatSettingsUSA.ThousandSeparator := ',';
   FormatSettingsUSA.DecimalSeparator  := '.';
 end.
-
-
-
-
